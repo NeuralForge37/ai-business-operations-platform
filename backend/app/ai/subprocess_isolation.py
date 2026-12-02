@@ -9,6 +9,7 @@ import os
 import shutil
 import signal
 import subprocess  # nosec B404
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -138,6 +139,12 @@ def build_isolated_subprocess_env(
     return env
 
 
+def _get_win32_last_error() -> int:
+    if sys.platform == "win32":
+        return ctypes.get_last_error()
+    return 0
+
+
 def _load_kernel32() -> Any:
     win_dll = getattr(ctypes, "WinDLL", None)
     if win_dll is None:
@@ -179,7 +186,7 @@ class WindowsJobObject:
         k32 = _load_kernel32()
         handle = int(k32.CreateJobObjectW(None, None) or 0)
         if handle == 0:
-            err = ctypes.get_last_error()
+            err = _get_win32_last_error()
             raise OSError(f"CreateJobObjectW failed (winerror={err}).")
 
         limit_bytes = memory_limit_mb * 1024 * 1024
@@ -201,7 +208,7 @@ class WindowsJobObject:
             )
         )
         if not ok:
-            err = ctypes.get_last_error()
+            err = _get_win32_last_error()
             k32.CloseHandle(handle)
             raise OSError(f"SetInformationJobObject failed (winerror={err}).")
 
@@ -224,7 +231,7 @@ class WindowsJobObject:
         ok = bool(self._k32.AssignProcessToJobObject(self._handle, int(proc_handle)))
         if ok:
             return True
-        err = ctypes.get_last_error()
+        err = _get_win32_last_error()
         # A fast short-lived process can exit before assignment returns; don't error if dead
         if proc.poll() is not None:
             return False
