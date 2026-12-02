@@ -1,0 +1,119 @@
+name: Backend CI (SQLite + Live PostgreSQL 16)
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-quality-and-sqlite:
+    name: Backend Quality, Migrations & SQLite Regression
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend dev dependencies (SQLite default)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Ruff lint
+        run: ruff check app tests alembic
+
+      - name: Mypy strict type check
+        run: mypy --config-file pyproject.toml --strict app
+
+      - name: Bandit security scan
+        run: bandit -r app -q
+
+      - name: Alembic heads and history check
+        run: |
+          alembic heads
+          alembic history
+
+      - name: Run SQLite & unit regression suite (PostgreSQL live tests excluded)
+        run: pytest tests -q --ignore=tests/integration/test_postgresql_live.py
+
+  backend-postgresql-live:
+    name: Live PostgreSQL 16 Integration Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: copilot_ci
+          POSTGRES_DB: copilot_ci_test
+          # Ephemeral localhost-only CI container; no static password committed to repository
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U copilot_ci -d copilot_ci_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend dependencies with psycopg[binary]
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[postgres,dev]"
+
+      - name: Verify live PostgreSQL 16 server connectivity and version
+        env:
+          POSTGRES_TEST_URL: postgresql+psycopg://copilot_ci@127.0.0.1:5432/copilot_ci_test
+        run: |
+          python -c "import os, psycopg; conn = psycopg.connect(os.environ['POSTGRES_TEST_URL'].replace('postgresql+psycopg://', 'postgresql://')); print(conn.execute('SELECT version()').fetchone()[0]); conn.close()"
+
+      - name: Run all 6 live PostgreSQL integration tests (fail if any skipped)
+        env:
+          POSTGRES_TEST_URL: postgresql+psycopg://copilot_ci@127.0.0.1:5432/copilot_ci_test
+        run: |
+          echo "::add-mask::$POSTGRES_TEST_URL"
+          pytest tests/integration/test_postgresql_live.py -v --junitxml=pg-live-results.xml
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          tree = ET.parse("pg-live-results.xml")
+          suite = tree.find(".//testsuite")
+          assert suite is not None, "Missing JUnit testsuite element"
+          total = int(suite.attrib.get("tests", "0"))
+          failures = int(suite.attrib.get("failures", "0"))
+          errors = int(suite.attrib.get("errors", "0"))
+          skipped = int(suite.attrib.get("skipped", "0"))
+          print(f"Live PostgreSQL JUnit summary: total={total}, failures={failures}, errors={errors}, skipped={skipped}")
+          assert total == 6, f"Expected exactly 6 live PostgreSQL tests, got {total}"
+          assert failures == 0 and errors == 0, f"Live PostgreSQL failures={failures}, errors={errors}"
+          assert skipped == 0, f"Live PostgreSQL tests must NOT be skipped in CI (skipped={skipped})"
+          PY
