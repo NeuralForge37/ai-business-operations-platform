@@ -418,16 +418,25 @@ def test_pg_live_approval_and_budget_concurrency(pg_app: FastAPI) -> None:
             )
             assert upload_resp.status_code == 201, upload_resp.text
 
-            container.evaluation_service.evaluate_request(
+            req_after_upload = client.get(
+                f"/api/v1/requests/{req.id}",
+                headers={"Authorization": f"Bearer {emp_tok}"},
+            )
+            assert req_after_upload.status_code == 200, req_after_upload.text
+            current_version = int(req_after_upload.json()["version"])
+
+            eval_res = container.evaluation_service.evaluate_request(
                 actor=emp_actor,
                 request_id=req.id,
+                expected_version=current_version,
                 client_ip="127.0.0.1",
             )
-            # Uploading 1 document bumped purchase request version from 1 -> 2
+            assert eval_res.has_blocking_findings is False
+
             submitted = container.approval_service.submit_request(
                 actor=emp_actor,
                 request_id=req.id,
-                expected_version=2,
+                expected_version=eval_res.request_version,
                 idempotency_key=f"pg-sub-{idx}-{uuid.uuid4().hex[:8]}",
                 client_ip="127.0.0.1",
             )
