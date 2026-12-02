@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    overflow-x: clip;
+    font-family:
+      "Segoe UI",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Inter",
+      "Helvetica Neue",
+      Arial,
+      sans-serif;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.safe-pb {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}

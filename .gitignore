@@ -1,0 +1,57 @@
+# Environment & Secrets (never commit real secrets)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# SQLite Databases & WAL files
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Python Virtual Environments & Caches
+.venv/
+backend/.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Test, Lint, Type-check & Coverage artifacts
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+pg-live-results.xml
+
+# Logs
+*.log
+
+# Local isolated document uploads
+var/
+backend/var/
+
+# Frontend dependencies & build outputs
+node_modules/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# IDE & OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
