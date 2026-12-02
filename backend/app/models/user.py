@@ -59,4 +59,4 @@ class User(TimestampMixin, Base):
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
-    department: Mapped[Department] = relationship("Department", lazy="joined")
+    department: Mapped[Department] = relationship("Department", lazy="selectin")

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
 from app.core.config import Settings
 from app.core.database import (
+    create_db_engine,
+    create_session_factory,
     is_postgresql_url,
     is_sqlite_url,
     normalize_database_url,
@@ -16,6 +19,7 @@ from app.core.database import (
 )
 from app.core.types import ExactDecimal
 from app.models import Base
+from app.models.department import Department
 from app.models.phase6_ddl import (
     postgresql_phase6_immutability_downgrade_statements,
     postgresql_phase6_immutability_upgrade_statements,
@@ -26,11 +30,13 @@ from app.models.phase6_hr_ddl import (
 )
 from app.models.procurement import DepartmentBudget
 from app.models.session import RefreshSession
-from app.models.user import User
+from app.models.user import Role, User
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.schema import CreateIndex, CreateTable
+
+from tests.conftest import run_alembic_upgrade
 
 
 class _FakeDialect:
@@ -131,6 +137,63 @@ def test_with_row_lock_compiles_for_update_only_on_postgresql() -> None:
 
     skip_pg = with_row_lock(select(User), pg_session, skip_locked=True)
     assert "FOR UPDATE SKIP LOCKED" in str(skip_pg.compile(dialect=pg_dialect))
+
+
+def test_user_row_lock_has_no_outer_join_on_postgresql_and_loads_department(
+    tmp_path: Path,
+) -> None:
+    """Prevent PostgreSQL `FOR UPDATE cannot be applied to the nullable side of an outer join`."""
+    pg_dialect = postgresql.dialect()
+    pg_session: Any = _FakeSession("postgresql")
+
+    locked_user_stmt = with_row_lock(select(User).where(User.id == uuid.uuid4()), pg_session)
+    pg_sql = str(locked_user_stmt.compile(dialect=pg_dialect))
+    upper_sql = pg_sql.upper()
+    assert "FOR UPDATE" in upper_sql
+    assert "LEFT OUTER JOIN" not in upper_sql
+    assert "OUTER JOIN" not in upper_sql
+    assert " JOIN " not in upper_sql
+
+    # Ensure no ORM relationship across the entire metadata uses lazy="joined"
+    joined_rels = [
+        f"{mapper.class_.__name__}.{rel.key}"
+        for mapper in Base.registry.mappers
+        for rel in mapper.relationships
+        if rel.lazy == "joined"
+    ]
+    assert joined_rels == []
+
+    # Verify User.department still loads eagerly via selectin (safe even after session close)
+    db_url = f"sqlite:///{(tmp_path / 'user_dept_selectin.db').as_posix()}"
+    run_alembic_upgrade(db_url)
+    engine = create_db_engine(db_url)
+    session_factory = create_session_factory(engine)
+    try:
+        with session_factory() as db:
+            dept = Department(code="OPS_SEL", name="Operations Selectin", cost_center="CC-OPS")
+            db.add(dept)
+            db.flush()
+            user = User(
+                email="selectin.user@example.com",
+                full_name="Selectin Test User",
+                password_hash="argon2-placeholder",
+                role=Role.EMPLOYEE.value,
+                department_id=dept.id,
+                is_active=True,
+            )
+            db.add(user)
+            db.commit()
+            user_id = user.id
+
+        with session_factory() as db:
+            loaded = db.execute(select(User).where(User.id == user_id)).scalar_one()
+
+        # Session is closed; department must already be populated via lazy="selectin"
+        assert loaded.department is not None
+        assert loaded.department.code == "OPS_SEL"
+        assert loaded.department.id == loaded.department_id
+    finally:
+        engine.dispose()
 
 
 def test_all_orm_tables_and_phase6_triggers_compile_for_postgresql() -> None:

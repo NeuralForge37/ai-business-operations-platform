@@ -688,8 +688,8 @@ def test_pg_live_ai_job_queue_skip_locked_and_refresh_concurrency(pg_app: FastAP
             payload=AIJobEnqueueRequest(
                 job_type=AIJobType.REQUEST_SUMMARY,
                 request_id=req.id,
+                idempotency_key=f"pg-ai-{idx}-{uuid.uuid4().hex[:8]}",
             ),
-            idempotency_key=f"pg-ai-{idx}-{uuid.uuid4().hex[:8]}",
             client_ip="127.0.0.1",
         )
 
